@@ -1,16 +1,21 @@
-// Usage: npm run eval [-- <folder>] [--model <name>[,<name>...]]
+// Usage: npm run eval [-- <folder>] [--model <name>[,<name>...]] [--no-history]
 //
 // Measures how well the visual check separates shop photos from genuine ones,
-// and suggests a CLIP_THRESHOLD. Folder layout (default folder: eval/):
+// and suggests a CLIP_THRESHOLD. Test data comes from two places:
 //
-//   eval/shop/<Shop>/*.jpg   photos of items that ARE among your references
-//                            (a different photo, e.g. from a Vinted listing)
-//   eval/shop/*.jpg          the same, shop not specified
-//   eval/original/*.jpg      photos of items that are not from those shops
+// 1. Checks you labelled on the History page ("From Shein", "Genuine").
+//    All photos of a check count together, like in the app: its score is
+//    its best photo's score. Leave these out with --no-history.
+// 2. A folder (default: eval/), if it exists:
+//      eval/shop/<Shop>/*.jpg   photos of items that ARE among your references
+//                               (a different photo, e.g. from a Vinted listing)
+//      eval/shop/*.jpg          the same, shop not specified
+//      eval/original/*.jpg      photos of items that are not from those shops
 //
-// Writes every score to eval/results-<model>.csv for your own analysis.
+// Photos that are themselves references are skipped (they would score ~1.0).
+// Writes every score to <folder>/results-<model>.csv for your own analysis.
 import "dotenv/config";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { db } from "./db.js";
 import { activeModel, embeddedCount, isModelName, MODELS, nearest, type ModelName } from "./embeddings.js";
@@ -21,6 +26,7 @@ import { hamming } from "./sources.js";
 const args = process.argv.slice(2);
 const modelArg = args.indexOf("--model");
 const folder = args.find((a, i) => !a.startsWith("--") && (modelArg < 0 || i !== modelArg + 1)) ?? "eval";
+const useHistory = !args.includes("--no-history");
 const models = (modelArg >= 0 ? (args[modelArg + 1] ?? "") : activeModel()).split(",").filter(Boolean);
 for (const m of models) {
   if (!isModelName(m)) {
@@ -31,12 +37,18 @@ for (const m of models) {
 
 const IMAGE_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif"]);
 
-type Sample = { file: string; label: "shop" | "original"; expectedShop: string | null; buffer: Buffer };
+/** One test case: a photo from the folder, or all photos of a labelled check. */
+type Sample = { file: string; label: "shop" | "original"; expectedShop: string | null; buffers: Buffer[] };
 
-async function loadSamples(): Promise<{ samples: Sample[]; skipped: string[] }> {
+async function loadSamples(): Promise<{ samples: Sample[]; skipped: string[]; fromHistory: number }> {
   const samples: Sample[] = [];
   const skipped: string[] = [];
   const refHashes = (db.prepare("SELECT phash FROM reference_images").all() as { phash: string }[]).map((r) => r.phash);
+  // A photo that is itself a reference would score ~1.0 and inflate the results.
+  const isReference = async (buffer: Buffer) => {
+    const hash = await hashImage(buffer);
+    return refHashes.some((h) => hamming(h, hash) <= 4);
+  };
 
   for (const label of ["shop", "original"] as const) {
     const dir = join(folder, label);
@@ -49,10 +61,8 @@ async function loadSamples(): Promise<{ samples: Sample[]; skipped: string[] }> 
     for (const f of files) {
       const path = join(dir, f);
       const buffer = await normalize(await readFile(path));
-      // A photo that is itself a reference would score ~1.0 and inflate the results.
-      const hash = await hashImage(buffer);
-      if (refHashes.some((h) => hamming(h, hash) <= 4)) {
-        skipped.push(path);
+      if (await isReference(buffer)) {
+        skipped.push(basename(path));
         continue;
       }
       const sub = dirname(f);
@@ -60,11 +70,40 @@ async function loadSamples(): Promise<{ samples: Sample[]; skipped: string[] }> 
         file: relative(folder, path),
         label,
         expectedShop: label === "shop" && sub !== "." ? sub.split(sep)[0]! : null,
-        buffer,
+        buffers: [buffer],
       });
     }
   }
-  return { samples, skipped };
+
+  let fromHistory = 0;
+  if (useHistory) {
+    const checks = db
+      .prepare("SELECT id, title, label, label_shop FROM listings WHERE label IS NOT NULL ORDER BY id")
+      .all() as { id: number; title: string | null; label: "shop" | "genuine"; label_shop: string | null }[];
+    const photosOf = db.prepare("SELECT image_path FROM listing_images WHERE listing_id = ? ORDER BY position");
+    for (const c of checks) {
+      const name = `check #${c.id}${c.title ? ` (${c.title.replace(/[,\n]/g, " ").slice(0, 40)})` : ""}`;
+      const buffers: Buffer[] = [];
+      for (const { image_path } of photosOf.all(c.id) as { image_path: string }[]) {
+        try {
+          const buffer = await readFile(image_path); // stored already normalized
+          if (await isReference(buffer)) skipped.push(`${name}, photo`);
+          else buffers.push(buffer);
+        } catch {
+          // photo file missing: skip it
+        }
+      }
+      if (!buffers.length) continue;
+      samples.push({
+        file: name,
+        label: c.label === "shop" ? "shop" : "original",
+        expectedShop: c.label === "shop" ? c.label_shop : null,
+        buffers,
+      });
+      fromHistory++;
+    }
+  }
+  return { samples, skipped, fromHistory };
 }
 
 type Row = { file: string; label: "shop" | "original"; expectedShop: string | null; score: number; topShop: string };
@@ -115,7 +154,10 @@ async function evaluate(model: ModelName, samples: Sample[]) {
 
   const rows: Row[] = [];
   for (const [i, s] of samples.entries()) {
-    const [top] = nearest(await embedWithCrops(s.buffer, model), 1, model);
+    // Best match over all photos (and their crops), like the app's combined verdict.
+    const vectors: Float32Array[] = [];
+    for (const b of s.buffers) vectors.push(...(await embedWithCrops(b, model)));
+    const [top] = nearest(vectors, 1, model);
     rows.push({
       file: s.file,
       label: s.label,
@@ -123,15 +165,14 @@ async function evaluate(model: ModelName, samples: Sample[]) {
       score: top!.score,
       topShop: top!.sourceName,
     });
-    if (process.stdout.isTTY)
-      process.stdout.write(`
-${model}: ${i + 1}/${samples.length}`);
+    if (process.stdout.isTTY) process.stdout.write(`\r${model}: ${i + 1}/${samples.length}`);
   }
   console.log();
 
   const csv = ["file,label,expected_shop,score,top_shop"]
     .concat(rows.map((r) => [r.file, r.label, r.expectedShop ?? "", r.score.toFixed(4), r.topShop].join(",")))
     .join("\n");
+  await mkdir(folder, { recursive: true });
   const csvPath = join(folder, `results-${model}.csv`);
   await writeFile(csvPath, csv + "\n");
 
@@ -175,7 +216,7 @@ ${model}: ${i + 1}/${samples.length}`);
     .filter((r) => r.label === "original")
     .sort((a, b) => b.score - a.score)
     .slice(0, 5);
-  console.log("\n  Lowest-scoring shop photos (hardest to find):");
+  console.log("\n  Lowest-scoring shop samples (hardest to find):");
   for (const r of misses) console.log(`    ${r.score.toFixed(3)}  ${r.file}  (closest: ${r.topShop})`);
   console.log("  Highest-scoring originals (closest to a false alarm):");
   for (const r of alarms) console.log(`    ${r.score.toFixed(3)}  ${r.file}  (closest: ${r.topShop})`);
@@ -184,22 +225,28 @@ ${model}: ${i + 1}/${samples.length}`);
   return { model, best, zeroFp };
 }
 
-const { samples, skipped } = await loadSamples();
-if (skipped.length)
-  console.log(
-    `Skipped ${skipped.length} photos that are themselves references: ${skipped.map((s) => basename(s)).join(", ")}`,
-  );
+const { samples, skipped, fromHistory } = await loadSamples();
+if (skipped.length) {
+  console.log(`Skipped ${skipped.length} photos that are themselves references: ${skipped.join(", ")}`);
+}
 const nShop = samples.filter((s) => s.label === "shop").length;
 const nOriginal = samples.length - nShop;
 if (!nShop || !nOriginal) {
   console.error(
-    `Need photos in both ${join(folder, "shop")} and ${join(folder, "original")} (found ${nShop} and ${nOriginal}).\n` +
-      "shop/: other photos of items you saved as references (e.g. from Vinted listings), optionally in a folder per shop.\n" +
-      "original/: photos of items that are not from those shops.",
+    `Need at least one shop and one genuine sample (found ${nShop} and ${nOriginal}).\n` +
+      'Label checks on the History page as "From <shop>" or "Genuine", and/or add photos to\n' +
+      `${join(folder, "shop")} (other photos of items you saved as references, optionally in a folder per shop)\n` +
+      `and ${join(folder, "original")} (photos of items that are not from those shops).`,
   );
   process.exit(1);
 }
-console.log(`Evaluating ${nShop} shop and ${nOriginal} original photos.`);
+console.log(
+  `Evaluating ${nShop} shop and ${nOriginal} genuine samples` +
+    (useHistory ? ` (${fromHistory} from labelled checks).` : "."),
+);
+if (nShop < 10 || nOriginal < 10) {
+  console.log("Warning: fewer than 10 samples of each kind. Treat the suggested thresholds as rough guesses.");
+}
 
 const summaries = [];
 for (const m of models as ModelName[]) {
