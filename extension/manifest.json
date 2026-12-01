@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Vinted Checker",
-  "version": "1.0.0",
-  "description": "Send a Vinted photo to your local Vinted Checker app and see whether it comes from a fast-fashion shop.",
+  "version": "1.1.0",
+  "description": "Check Vinted listings with your local Vinted Checker app, and save shop product photos as references.",
   "browser_specific_settings": {
     "gecko": {
       "id": "vinted-checker@local",
@@ -16,9 +16,20 @@
     "scripts": ["background.js"]
   },
   "permissions": ["contextMenus", "activeTab", "scripting", "storage"],
-  "host_permissions": ["https://*.vinted.net/*", "http://127.0.0.1/*", "http://localhost/*"],
+  "host_permissions": [
+    "https://*.vinted.net/*",
+    "https://*.ltwebstatic.com/*",
+    "https://*.kwcdn.com/*",
+    "https://*.alicdn.com/*",
+    "https://*.aliexpress-media.com/*",
+    "https://*.shopcider.com/*",
+    "https://*.dhresource.com/*",
+    "https://*.zaful.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
   "action": {
-    "default_title": "Check the main Vinted photo on this page"
+    "default_title": "Vinted: check all photos of this listing. Shop site: save the main photo as a reference."
   },
   "options_ui": {
     "page": "options.html"
