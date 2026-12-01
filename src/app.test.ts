@@ -321,3 +321,30 @@ test("references can be listed, re-labelled and deleted", async () => {
   assert.equal((await app.inject({ method: "DELETE", url: `/references/${a}` })).statusCode, 404);
   assert.equal((await app.inject({ method: "PATCH", url: `/references/${a}`, payload: {} })).statusCode, 404);
 });
+
+test("PATCH /listings/:id sets and clears a label", async () => {
+  const body = multipart([{ name: "file", file: png, type: "image/png" }]);
+  const { id } = (await app.inject({ method: "POST", url: "/listings", ...body })).json();
+  const patch = (payload: object) => app.inject({ method: "PATCH", url: `/listings/${id}`, payload });
+
+  assert.equal((await patch({ label: "shop" })).statusCode, 400); // shop missing
+  assert.equal((await patch({ label: "fake" })).statusCode, 400);
+  assert.equal((await patch({ label: "shop", shop: "Shein" })).statusCode, 200);
+  let item = (await app.inject({ method: "GET", url: "/listings" }))
+    .json()
+    .items.find((i: { id: number }) => i.id === id);
+  assert.equal(item.label, "shop");
+  assert.equal(item.label_shop, "Shein");
+
+  assert.equal((await patch({ label: "genuine", shop: "Shein" })).statusCode, 200);
+  item = (await app.inject({ method: "GET", url: `/listings/${id}` })).json();
+  assert.equal(item.label, "genuine");
+  assert.equal(item.label_shop, null);
+
+  assert.equal((await patch({ label: null })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: `/listings/${id}` })).json().label, null);
+  assert.equal(
+    (await app.inject({ method: "PATCH", url: "/listings/999999", payload: { label: null } })).statusCode,
+    404,
+  );
+});

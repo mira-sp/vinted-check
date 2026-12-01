@@ -111,6 +111,15 @@ const migrations: ((db: Database.Database) => void)[] = [
       );
     `);
   },
+
+  // 5: what you know about a checked listing, used as test data by `npm run eval`.
+  // label is 'shop' (then label_shop names the shop) or 'genuine'; NULL means unknown.
+  (db) => {
+    db.exec(`
+      ALTER TABLE listings ADD COLUMN label TEXT CHECK (label IN ('shop', 'genuine'));
+      ALTER TABLE listings ADD COLUMN label_shop TEXT;
+    `);
+  },
 ];
 
 const current = db.pragma("user_version", { simple: true }) as number;

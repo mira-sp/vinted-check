@@ -81,13 +81,35 @@
       </nav>
       <h1>History</h1>
       <p class="sub" id="summary">Earlier checks, newest first.</p>
+      <p class="note">
+        If you know where an item really came from, set its label. <code>npm run eval</code> uses labelled checks to
+        measure accuracy and tune the threshold. A label only helps if the item's shop photos are among your references,
+        but these photos themselves are not: photos also saved as references are skipped there.
+      </p>
       <ul class="checks" id="list"></ul>
       <p class="note" id="status" role="status"></p>
       <button id="more" hidden>Show more</button>
     </main>
 
     <script type="module">
-      import { esc, safeUrl, api, badgeHtml, formatDate } from "/common.js";
+      import { SHOPS, esc, safeUrl, api, badgeHtml, formatDate } from "/common.js";
+
+      // Label values: "" (not labelled), "genuine", or "shop:<name>".
+      function labelSelect(l) {
+        const current = l.label === "genuine" ? "genuine" : l.label === "shop" ? "shop:" + l.label_shop : "";
+        const shops = [...new Set([...SHOPS, l.label_shop].filter(Boolean))];
+        const opts = [["", "Not labelled"], ["genuine", "Genuine"], ...shops.map((s) => ["shop:" + s, "From " + s])];
+        return (
+          '<select data-label aria-label="What this item really is">' +
+          opts
+            .map(
+              ([v, text]) =>
+                '<option value="' + esc(v) + '"' + (v === current ? " selected" : "") + ">" + esc(text) + "</option>",
+            )
+            .join("") +
+          "</select>"
+        );
+      }
 
       const PAGE = 30;
       const list = document.getElementById("list");
@@ -122,6 +144,7 @@
           "</div></div>" +
           '<div class="side">' +
           badgeHtml(l.verdict) +
+          labelSelect(l) +
           '<button class="danger" data-delete="' +
           l.id +
           '" aria-label="Delete this check">Delete</button></div></li>'
@@ -153,6 +176,21 @@
           list.querySelector('[data-id="' + id + '"]')?.remove();
           offset--;
           status.textContent = "Check deleted.";
+        } catch (err) {
+          status.textContent = err.message;
+        }
+      });
+
+      list.addEventListener("change", async (e) => {
+        if (!e.target.matches("[data-label]")) return;
+        const id = e.target.closest("[data-id]").dataset.id;
+        const v = e.target.value;
+        const body =
+          v === "" ? { label: null } : v === "genuine" ? { label: "genuine" } : { label: "shop", shop: v.slice(5) };
+        try {
+          await api("/listings/" + id, { method: "PATCH", json: body });
+          status.textContent =
+            v === "" ? "Label removed." : "Labelled as " + (v === "genuine" ? "genuine" : "from " + v.slice(5)) + ".";
         } catch (err) {
           status.textContent = err.message;
         }

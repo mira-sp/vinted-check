@@ -82,7 +82,7 @@ export async function buildApp({ port, logger = true }: Options) {
   // --- Listings (checked photos) ---
 
   const listListings = db.prepare(
-    `SELECT l.id, l.url, l.title, l.price, l.image_path, l.created_at,
+    `SELECT l.id, l.url, l.title, l.price, l.image_path, l.created_at, l.label, l.label_shop,
             json_extract(l.result_json, '$.verdict') AS verdict,
             (SELECT COUNT(*) FROM listing_images i WHERE i.listing_id = l.id) AS image_count
      FROM listings l ORDER BY l.id DESC LIMIT ? OFFSET ?`,
@@ -102,6 +102,7 @@ export async function buildApp({ port, logger = true }: Options) {
   );
   const deleteMatches = db.prepare("DELETE FROM matches WHERE listing_id = ?");
   const deleteListingRow = db.prepare("DELETE FROM listings WHERE id = ?");
+  const setLabel = db.prepare("UPDATE listings SET label = ?, label_shop = ? WHERE id = ?");
 
   const photoPaths = (id: number) => (imagesFor.all(id) as { image_path: string }[]).map((r) => r.image_path);
 
@@ -135,6 +136,23 @@ export async function buildApp({ port, logger = true }: Options) {
       result: typeof result_json === "string" ? JSON.parse(result_json) : null,
     };
   });
+
+  // Label a checked listing as from a shop or genuine (test data for `npm run eval`), or clear it.
+  app.patch<{ Params: { id: string }; Body: { label?: "shop" | "genuine" | null; shop?: string } }>(
+    "/listings/:id",
+    async (request, reply) => {
+      const id = Number(request.params.id);
+      if (!getListing.get(id)) return reply.code(404).send({ error: "Listing not found." });
+      const label = request.body?.label ?? null;
+      const shop = request.body?.shop?.trim() || null;
+      if (label !== null && label !== "shop" && label !== "genuine") {
+        return reply.code(400).send({ error: 'label must be "shop", "genuine" or null.' });
+      }
+      if (label === "shop" && !shop) return reply.code(400).send({ error: "shop is required for a shop label." });
+      setLabel.run(label, label === "shop" ? shop : null, id);
+      return { status: "updated", label, shop: label === "shop" ? shop : null };
+    },
+  );
 
   app.delete<{ Params: { id: string } }>("/listings/:id", async (request, reply) => {
     const id = Number(request.params.id);
