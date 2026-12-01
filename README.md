@@ -46,7 +46,7 @@ Then open <http://127.0.0.1:3000>. Paste a photo with Ctrl+V (Cmd+V on Mac), or 
 The app has three pages:
 
 - **Check**: add photos and see the result.
-- **History**: earlier checks with thumbnails and verdicts. Click one to see its full result again, or delete it.
+- **History**: earlier checks with thumbnails and verdicts. Click one to see its full result again, label it as from a shop or genuine (test data for `npm run eval`), or delete it.
 - **References**: every saved reference photo, with the number per shop. Change a photo's shop or product link, delete it, or add new photos.
 
 ## Configuration
@@ -76,16 +76,21 @@ Scores from different models can't be compared, so each model needs its own embe
 
 ### Tuning the threshold
 
-`npm run eval` measures how well the visual check separates shop photos from genuine ones. Put test photos in an `eval/` folder:
+`npm run eval` measures how well the visual check separates shop items from genuine ones. Its test data comes from two places, and you can use either or both:
 
-```
-eval/
-├─ shop/Shein/…       other photos of items you saved as Shein references (e.g. from Vinted listings)
-├─ shop/Temu/…        the same for Temu (a folder per shop is optional)
-└─ original/…         photos of items that are not from those shops
-```
+- **Labelled checks.** On the History page, set a check's label to **From <shop>** or **Genuine** when you know. All photos of a check count together, as in the app: the check scores as its best photo. Use `--no-history` to leave these out.
+- **An `eval/` folder** of test photos:
 
-The test photos must be **different photos** from the references themselves; photos that are references are skipped. About 20 of each kind is enough for a first result. The report shows the score distribution, how many shop photos are found and how many genuine photos raise a false alarm at each threshold, the best balance, and the lowest threshold without false alarms. Every score is also written to `eval/results-<model>.csv`.
+  ```
+  eval/
+  ├─ shop/Shein/…       other photos of items you saved as Shein references (e.g. from Vinted listings)
+  ├─ shop/Temu/…        the same for Temu (a folder per shop is optional)
+  └─ original/…         photos of items that are not from those shops
+  ```
+
+A "From <shop>" sample is only useful if that item is among your references, but in **different photos**: photos that are themselves references would always score about 1.0, so they are skipped. In practice, label a check instead of saving it as a reference, or save one photo of a listing as a reference and label another listing of the same item.
+
+About 20 of each kind is enough for a first result; with fewer than 10 the report warns that its thresholds are rough. The report shows the score distribution, how many shop items are found and how many genuine ones raise a false alarm at each threshold, the best balance, and the lowest threshold without false alarms. Every score is also written to `eval/results-<model>.csv`.
 
 `eval/` is in `.gitignore`, so your test photos stay local.
 
@@ -93,6 +98,7 @@ The test photos must be **different photos** from the references themselves; pho
 
 The app can only recognise what it has been shown. The most useful references are items that often get resold (bestsellers, viral pieces), with several photos each.
 
+- **While browsing a shop:** with the browser extension, right-click a product photo on Shein, Temu, AliExpress, Cider, DHgate or Zaful and choose **Save as fast-fashion reference** (see below).
 - **After a check:** pick the shop under "Know where this is from?" and click **Save as reference**. All photos of that check are saved.
 - **On the References page:** choose a shop and add photos.
 - **In bulk:** put photos in one folder per shop and run:
@@ -108,14 +114,25 @@ The `refs/` folder is in `.gitignore`: shop images are copyrighted, so keep them
 
 ## Browser extension (LibreWolf / Firefox)
 
-The `extension/` folder is a browser extension that checks Vinted photos without saving and pasting them.
+The `extension/` folder is a browser extension, so you don't have to save and paste photos.
 
-- **Right-click a photo** on Vinted and choose **Check with Vinted Checker**.
-- **Or click the toolbar button** to check the largest Vinted photo on the page. Use this when Vinted's photo gallery hides the right-click menu.
+**On Vinted:**
 
-The extension downloads the photo the same way your browser already did, sends it to the app with the listing's URL and title, and opens the result in a new tab. The toolbar icon shows `!` (likely), `?` (possible), `ok` (no match) or `x` (an error; hover for the message). The app must be running (`npm run dev`).
+- **Click the toolbar button** on a listing to check all its photos (up to 8) together.
+- **Or right-click a photo** and choose **Check this photo with Vinted Checker**, or **Check all photos of this listing**.
 
-It only acts when you click, one photo at a time. It doesn't crawl Vinted.
+The result opens in a new tab, linked to the listing. The toolbar icon shows `!` (likely), `?` (possible), `ok` (no match) or `x` (an error; hover for the message).
+
+Vinted doesn't document its page layout, so "all photos" starts at the main gallery photo and takes the Vinted photos next to it. If it ever picks up the wrong photos, right-click a single photo instead.
+
+**On Shein, Temu, AliExpress, Cider, DHgate and Zaful:**
+
+- **Right-click a product photo** and choose **Save as fast-fashion reference**.
+- **Or click the toolbar button** to save the largest photo on the page.
+
+The shop is recognised from the website, and the product page (without tracking parameters) is stored as the reference's link. The icon shows `+` when saved and `=` when that photo was already saved.
+
+The extension downloads photos the same way your browser already did, and the app must be running (`npm run dev`). It only acts when you click. It doesn't crawl any site.
 
 **Install for testing** (removed when the browser restarts):
 
@@ -128,7 +145,7 @@ It only acts when you click, one photo at a time. It doesn't crawl Vinted.
 2. In `about:config`, set `xpinstall.signatures.required` to `false`. LibreWolf allows unsigned add-ons; regular Firefox only allows them in Developer Edition and Nightly.
 3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**, and pick `vinted-checker.xpi`.
 
-After installing, open the add-on in `about:addons` and check under **Permissions** that access to `vinted.net` and `127.0.0.1` is turned on. Firefox may leave these off until you allow them. If you changed `PORT`, set the app's address in the add-on's **Options** too.
+After installing, open the add-on in `about:addons` and check under **Permissions** that access to `127.0.0.1` and the photo hosts (`vinted.net`, `ltwebstatic.com` for Shein, `kwcdn.com` for Temu, and so on) is turned on. Firefox may leave these off until you allow them. If saving from a shop shows "not an allowed photo host", that shop has moved its photos to a host the extension doesn't know yet; tell me the photo's address (right-click, **Copy Image Link**). If you changed `PORT`, set the app's address in the add-on's **Options** too.
 
 ## API
 
@@ -139,6 +156,7 @@ After installing, open the add-on in `about:addons` and check under **Permission
 | `GET`    | `/listings`               | Checked listings with verdict and matches, newest first. Query: `limit` (max 200), `offset`                |
 | `GET`    | `/listings/:id`           | One listing with its photos and full saved result. The page shows it at `/?listing=<id>`                   |
 | `POST`   | `/listings`               | Save photos without checking them (same fields as `/check`)                                                |
+| `PATCH`  | `/listings/:id`           | Label a listing (JSON: `label` = `"shop"` with `shop`, `"genuine"`, or `null` to clear)                    |
 | `DELETE` | `/listings/:id`           | Delete a listing and its photos (references saved from it are kept)                                        |
 | `POST`   | `/listings/:id/reference` | Save all photos of a listing as references (JSON: `source_name`, optional `source_url`)                    |
 | `GET`    | `/references`             | All references with photo URL, and counts per shop. Query: `shop`                                          |
@@ -203,20 +221,20 @@ Google results are cached for 30 days per photo (by perceptual hash), so checkin
 
 ## Scripts
 
-| Script                                                 | What it does                                         |
-| ------------------------------------------------------ | ---------------------------------------------------- |
-| `npm run dev`                                          | Start the server, restarting on code changes         |
-| `npm run build`                                        | Compile TypeScript to `dist/`                        |
-| `npm start`                                            | Run the compiled app                                 |
-| `npm run ingest -- <folder> <SourceName>`              | Load a folder of reference photos                    |
-| `npm run reembed [-- --model <name>]`                  | Add embeddings for a model to every reference        |
-| `npm run eval [-- <folder>] [--model <name>[,<name>]]` | Measure accuracy and suggest a threshold (see above) |
-| `npm test`                                             | Run the unit and API tests                           |
-| `npm run typecheck`                                    | Check types without building                         |
-| `npm run format`                                       | Format all files with Prettier                       |
-| `npm run format:check`                                 | Check formatting (for CI or before committing)       |
-| `npm run extension:lint`                               | Check the extension with Mozilla's linter            |
-| `npm run extension:build`                              | Package the extension into `dist-extension/`         |
+| Script                                                                | What it does                                         |
+| --------------------------------------------------------------------- | ---------------------------------------------------- |
+| `npm run dev`                                                         | Start the server, restarting on code changes         |
+| `npm run build`                                                       | Compile TypeScript to `dist/`                        |
+| `npm start`                                                           | Run the compiled app                                 |
+| `npm run ingest -- <folder> <SourceName>`                             | Load a folder of reference photos                    |
+| `npm run reembed [-- --model <name>]`                                 | Add embeddings for a model to every reference        |
+| `npm run eval [-- <folder>] [--model <name>[,<name>]] [--no-history]` | Measure accuracy and suggest a threshold (see above) |
+| `npm test`                                                            | Run the unit and API tests                           |
+| `npm run typecheck`                                                   | Check types without building                         |
+| `npm run format`                                                      | Format all files with Prettier                       |
+| `npm run format:check`                                                | Check formatting (for CI or before committing)       |
+| `npm run extension:lint`                                              | Check the extension with Mozilla's linter            |
+| `npm run extension:build`                                             | Package the extension into `dist-extension/`         |
 
 ## Project structure
 
